@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Binary Dashboard OTC - Live Sync</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.17.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.17.1/firebase-database-compat.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        :root { 
+            --sidebar-bg: #0f172a; 
+            --main-bg: #020617; 
+            --card-bg: #1e293b;
+            --accent: #3b82f6; 
+            --win: #22c55e; 
+            --loss: #ef4444; 
+            --text-main: #f8fafc;
+            --text-dim: #94a3b8;
+        }
+        * { box-sizing: border-box; }
+        body { 
+            font-family: 'Inter', sans-serif; 
+            margin: 0; 
+            display: flex; 
+            flex-direction: row;
+            height: 100vh; 
+            background: var(--main-bg); 
+            color: var(--text-main);
+            overflow: hidden; 
+        }
+        .sidebar { 
+            width: 320px; 
+            background: var(--sidebar-bg); 
+            padding: 20px; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 15px; 
+            border-right: 1px solid #334155;
+            overflow-y: auto; 
+        }
+        .sidebar h2 { font-size: 1.1rem; margin: 0; color: var(--accent); border-bottom: 1px solid #334155; padding-bottom: 10px; }
+        .config-group { display: flex; flex-direction: column; gap: 5px; }
+        .config-group label { font-size: 0.7rem; color: var(--text-dim); font-weight: bold; text-transform: uppercase; }
+        .config-group input { background: #334155; border: 1px solid #475569; padding: 10px; border-radius: 8px; color: white; outline: none; }
+        .stat-card { background: var(--card-bg); padding: 15px; border-radius: 12px; text-align: center; border: 1px solid #334155; }
+        .stat-val { font-size: 1.4rem; font-weight: 800; display: block; }
+        .stat-label { font-size: 0.65rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+        .btn-save { background: var(--accent); color: white; border: none; padding: 14px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.3s; margin-top: 10px; }
+        .main-content { 
+            flex: 1; 
+            padding: 20px; 
+            overflow-y: auto; 
+            display: grid; 
+            grid-template-columns: 1fr 1fr; 
+            gap: 20px; 
+        }
+        .journal-section, .history-section, .chart-container { 
+            background: var(--card-bg); 
+            padding: 20px; 
+            border-radius: 16px; 
+            border: 1px solid #334155;
+        }
+        .chart-container { height: 250px; }
+        .dia-row { margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px solid #334155; }
+        .dia-info { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .ops-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+        .op-btn { 
+            aspect-ratio: 1/1; border: 1px solid #475569; border-radius: 6px; 
+            background: #0f172a; cursor: pointer; font-weight: bold; 
+            font-size: 0.7rem; color: var(--text-dim);
+        }
+        .op-btn.win { background: var(--win); color: white; border-color: var(--win); }
+        .op-btn.loss { background: var(--loss); color: white; border-color: var(--loss); }
+        table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        th { text-align: left; color: var(--text-dim); padding: 10px; border-bottom: 1px solid #334155; }
+        td { padding: 10px; border-bottom: 1px solid #1e293b; }
+        .text-win { color: var(--win); } .text-loss { color: var(--loss); }
+        @media (max-width: 850px) {
+            body { flex-direction: column; overflow-y: auto; height: auto; }
+            .sidebar { width: 100%; }
+            .main-content { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<aside class="sidebar">
+    <h2>Trading Dashboard Live</h2>
+    <div class="config-group"><label>N° Semana</label><input type="number" id="num-semana" value="1"></div>
+    <div class="config-group"><label>Inversión ($)</label><input type="number" id="monto-inv" value="2"></div>
+    <div class="config-group"><label>Payout %</label><input type="number" id="payout-val" value="85"></div>
+    <div class="stat-card"><span class="stat-label">Profit Semana</span><span id="total-neto" class="stat-val text-win">$0.00</span></div>
+    <div class="stat-card"><span class="stat-label">Efectividad</span><span id="win-rate" class="stat-val" style="color: var(--accent);">0%</span></div>
+    <button class="btn-save" onclick="guardarSemana()">CERRAR SEMANA</button>
+    <p id="status" style="font-size: 0.5rem; color: #22c55e; text-align: center; margin-top: 10px;">● SINCRONIZACIÓN ACTIVA</p>
+    <p style="font-size: 0.6rem; color: #475569; margin-top: auto; text-align: center;">Elias Rojas - Operations Manager</p>
+</aside>
+
+<main class="main-content">
+    <section class="journal-section">
+        <h3 style="margin:0 0 15px 0; font-size: 1rem;">Registro Live (7 Ops/Día)</h3>
+        <div id="lista-dias"></div>
+    </section>
+    <section>
+        <div class="chart-container"><canvas id="curvaGanancia"></canvas></div>
+        <div class="history-section" style="margin-top:20px;">
+            <h3 style="margin:0 0 10px 0; font-size: 1rem;">Historial de Cierres</h3>
+            <div style="max-height: 250px; overflow-y: auto;">
+                <table><thead><tr><th>Sem</th><th>Inv</th><th>W/L</th><th>Profit</th></tr></thead><tbody id="tabla-historial"></tbody></table>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script>
+    // CONFIGURACIÓN DE FIREBASE (Asegúrate de poner tu API Key real)
+    const firebaseConfig = {
+        apiKey: "PEGA_AQUI_TU_API_KEY_REAL", 
+        authDomain: "operacionesbinarias-68405.firebaseapp.com",
+        databaseURL: "https://operacionesbinarias-68405-default-rtdb.firebaseio.com",
+        projectId: "operacionesbinarias-68405",
+        storageBucket: "operacionesbinarias-68405.appspot.com",
+        messagingSenderId: "362766556980",
+        appId: "1:362766556980:web:3f48f131d2159f245e4f61"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const diasSemana = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+    
+    let localData = { 
+        registros: Array.from({ length: 7 }, () => Array(7).fill(0)), 
+        historial: [], 
+        config: { semana: 1, inversion: 2, payout: 85 } 
+    };
+    
+    let chartCurva;
+
+    function initCharts() {
+        const ctx = document.getElementById('curvaGanancia').getContext('2d');
+        chartCurva = new Chart(ctx, {
+            type: 'line',
+            data: { labels: diasSemana, datasets: [{ label: 'Profit', data: Array(7).fill(0), borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.1)', tension: 0.4, fill: true }] },
+            options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { grid: { color: '#334155' } }, x: { grid: { display: false } } } }
+        });
+    }
+
+    // EL SECRETO DEL SIMULTÁNEO: Esta función escucha a Firebase todo el tiempo
+    db.ref('trading_data').on('value', (snapshot) => {
+        const data = snapshot.val();
+        if (data) {
+            localData = data;
+            // Si falta alguna estructura, la creamos para que no falle
+            if(!localData.registros) localData.registros = Array.from({ length: 7 }, () => Array(7).fill(0));
+            if(!localData.config) localData.config = { semana: 1, inversion: 2, payout: 85 };
+            
+            // Actualizar visualmente la interfaz
+            if (document.activeElement.tagName !== 'INPUT') {
+                document.getElementById('num-semana').value = localData.config.semana;
+                document.getElementById('monto-inv').value = localData.config.inversion;
+                document.getElementById('payout-val').value = localData.config.payout;
+            }
+            renderAll();
+        }
+    });
+
+    function renderAll() {
+        const container = document.getElementById('lista-dias');
+        const inv = parseFloat(localData.config.inversion) || 0;
+        const payout = (parseFloat(localData.config.payout) || 0) / 100;
+        
+        container.innerHTML = '';
+        let totalNeto = 0, totalG = 0, totalP = 0, acumulado = [];
+
+        diasSemana.forEach((dia, dIdx) => {
+            const g = localData.registros[dIdx].filter(r => r === 1).length;
+            const p = localData.registros[dIdx].filter(r => r === 2).length;
+            totalG += g; totalP += p;
+
+            const profitDia = (g * inv * payout) - (p * inv);
+            totalNeto += profitDia; acumulado.push(totalNeto.toFixed(2));
+
+            const div = document.createElement('div');
+            div.className = 'dia-row';
+            div.innerHTML = `<div class="dia-info"><span>${dia}</span><span class="${profitDia >= 0 ? 'text-win' : 'text-loss'}">$${profitDia.toFixed(2)}</span></div><div class="ops-grid" id="grid-${dIdx}"></div>`;
+            container.appendChild(div);
+
+            localData.registros[dIdx].forEach((estado, oIdx) => {
+                const btn = document.createElement('button');
+                btn.className = `op-btn ${estado === 1 ? 'win' : (estado === 2 ? 'loss' : '')}`;
+                btn.innerText = estado === 1 ? 'W' : (estado === 2 ? 'L' : '');
+                btn.onclick = () => {
+                    const nuevoEstado = (localData.registros[dIdx][oIdx] + 1) % 3;
+                    // ENVÍO INMEDIATO A FIREBASE PARA ACTUALIZAR AL SOCIO
+                    db.ref(`trading_data/registros/${dIdx}/${oIdx}`).set(nuevoEstado);
+                };
+                document.getElementById(`grid-${dIdx}`).appendChild(btn);
+            });
+        });
+
+        document.getElementById('total-neto').innerText = `$${totalNeto.toFixed(2)}`;
+        document.getElementById('total-neto').className = `stat-val ${totalNeto >= 0 ? 'text-win' : 'text-loss'}`;
+        document.getElementById('win-rate').innerText = `${((totalG/(totalG+totalP || 1))*100).toFixed(1)}%`;
+        
+        chartCurva.data.datasets[0].data = acumulado;
+        chartCurva.update();
+
+        const tbody = document.getElementById('tabla-historial');
+        tbody.innerHTML = '';
+        (localData.historial || []).slice().reverse().forEach(s => {
+            tbody.innerHTML += `<tr><td>S${s.semana}</td><td>$${s.inversion}</td><td><span class="text-win">${s.win}</span>/<span class="text-loss">${s.loss}</span></td><td class="${s.profit.includes('-') ? 'text-loss' : 'text-win'}">${s.profit}</td></tr>`;
+        });
+    }
+
+    // Sincronizar cambios en los inputs de configuración
+    document.querySelectorAll('input').forEach(input => {
+        input.onchange = () => {
+            db.ref('trading_data/config').set({
+                semana: document.getElementById('num-semana').value,
+                inversion: document.getElementById('monto-inv').value,
+                payout: document.getElementById('payout-val').value
+            });
+        };
+    });
+
+    function guardarSemana() {
+        if(!confirm("¿Cerrar semana? Esto limpiará el tablero para todos.")) return;
+        const totalNeto = document.getElementById('total-neto').innerText;
+        let totalG = 0, totalP = 0;
+        localData.registros.forEach(d => {
+            totalG += d.filter(r => r === 1).length;
+            totalP += d.filter(r => r === 2).length;
+        });
+
+        const s = { 
+            semana: localData.config.semana, 
+            inversion: localData.config.inversion, 
+            profit: totalNeto, 
+            win: totalG, 
+            loss: totalP 
+        };
+
+        db.ref('trading_data').update({ 
+            historial: [...(localData.historial || []), s], 
+            registros: Array.from({ length: 7 }, () => Array(7).fill(0)),
+            'config/semana': parseInt(localData.config.semana) + 1 
+        });
+    }
+
+    window.onload = () => { initCharts(); };
+</script>
+</body>
+</html>
